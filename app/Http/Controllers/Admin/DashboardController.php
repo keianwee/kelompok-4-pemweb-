@@ -6,45 +6,96 @@ use App\Http\Controllers\Controller;
 use App\Models\Booking;
 use App\Models\Room;
 use App\Models\RoomType;
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
 
 class DashboardController extends Controller
 {
     public function index()
     {
-        \App\Http\Controllers\Admin\BackupController::autoBackupDaily();
-        // Ringkasan Kartu Atas
+        // Backup otomatis harian
+        BackupController::autoBackupDaily();
+
+        // Statistik kamar
+        $totalRoomTypes = RoomType::count();
         $totalRooms = Room::count();
         $availableRooms = Room::where('status', 'available')->count();
         $occupiedRooms = Room::where('status', 'occupied')->count();
-        $totalRevenue = Booking::where('status', '!=', 'cancelled')->sum('total_price');
+        $maintenanceRooms = Room::where('status', 'maintenance')->count();
 
-        // Data Grafik 1: Pendapatan per Bulan (6 bulan terakhir)
+        // Statistik reservasi
+        $totalBookings = Booking::count();
+        $pendingBookings = Booking::where('status', 'pending')->count();
+
+        $confirmedBookings = Booking::whereIn('status', [
+            'confirmed',
+            'checked_in'
+        ])->count();
+
+        // Pendapatan dari reservasi yang sudah dikonfirmasi
+        $revenueStatuses = [
+            'confirmed',
+            'checked_in',
+            'checked_out'
+        ];
+
+        $totalRevenue = Booking::whereIn('status', $revenueStatuses)
+            ->sum('total_price');
+
+        // Statistik tamu
+        $totalGuests = User::where('role', 'guest')->count();
+
+        // Lima reservasi terbaru
+        $recentBookings = Booking::with(['user', 'room.roomType'])
+            ->latest()
+            ->take(5)
+            ->get();
+
+        // Grafik pendapatan enam bulan terakhir
         $monthlySales = Booking::select(
                 DB::raw("DATE_FORMAT(check_in, '%Y-%m') as month"),
                 DB::raw("SUM(total_price) as revenue")
             )
-            ->where('status', '!=', 'cancelled')
+            ->whereIn('status', $revenueStatuses)
+            ->where('check_in', '>=', now()->subMonths(5)->startOfMonth())
             ->groupBy('month')
             ->orderBy('month', 'asc')
-            ->limit(6)
             ->get();
 
         $chartMonths = $monthlySales->pluck('month');
         $chartRevenues = $monthlySales->pluck('revenue');
 
-        // Data Grafik 2: Tren Tipe Kamar Paling Laris
-        $popularTypes = RoomType::withCount(['rooms as total_bookings' => function ($query) {
-            $query->join('bookings', 'rooms.id', '=', 'bookings.room_id')
-                  ->where('bookings.status', '!=', 'cancelled');
-        }])->get();
+        // Grafik tipe kamar paling banyak dipesan
+        $popularTypes = RoomType::withCount([
+            'rooms as total_bookings' => function ($query) {
+                $query->join('bookings', 'rooms.id', '=', 'bookings.room_id')
+                    ->whereIn('bookings.status', [
+                        'confirmed',
+                        'checked_in',
+                        'checked_out'
+                    ]);
+            }
+        ])->get();
 
         $typeLabels = $popularTypes->pluck('name');
         $typeCounts = $popularTypes->pluck('total_bookings');
 
         return view('admin.dashboard', compact(
-            'totalRooms', 'availableRooms', 'occupiedRooms', 'totalRevenue',
-            'chartMonths', 'chartRevenues', 'typeLabels', 'typeCounts'
+            'totalRoomTypes',
+            'totalRooms',
+            'availableRooms',
+            'occupiedRooms',
+            'maintenanceRooms',
+            'totalBookings',
+            'pendingBookings',
+            'confirmedBookings',
+            'totalRevenue',
+            'totalGuests',
+            'recentBookings',
+            'chartMonths',
+            'chartRevenues',
+            'typeLabels',
+            'typeCounts'
         ));
     }
 }

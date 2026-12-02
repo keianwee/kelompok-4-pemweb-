@@ -12,7 +12,8 @@ class RoomController extends Controller
     public function index()
     {
         $rooms = Room::with('roomType')->orderBy('room_number')->get();
-        $roomTypes = RoomType::all();
+        $roomTypes = RoomType::orderBy('name')->get();
+
         return view('admin.rooms.index', compact('rooms', 'roomTypes'));
     }
 
@@ -20,7 +21,8 @@ class RoomController extends Controller
     {
         $data = $request->validate([
             'room_type_id' => 'required|exists:room_types,id',
-            'room_number' => 'required|string|max:10|unique:rooms,room_number',
+            'room_number' => 'required|string|max:20|unique:rooms,room_number',
+            'floor' => 'nullable|integer|min:1',
             'status' => 'required|in:available,occupied,maintenance',
         ]);
 
@@ -34,7 +36,8 @@ class RoomController extends Controller
     {
         $data = $request->validate([
             'room_type_id' => 'required|exists:room_types,id',
-            'room_number' => 'required|string|max:10|unique:rooms,room_number,' . $room->id,
+            'room_number' => 'required|string|max:20|unique:rooms,room_number,' . $room->id,
+            'floor' => 'nullable|integer|min:1',
             'status' => 'required|in:available,occupied,maintenance',
         ]);
 
@@ -46,8 +49,14 @@ class RoomController extends Controller
 
     public function destroy(Room $room)
     {
+        if ($room->bookings()->whereIn('status', ['pending', 'confirmed', 'checked_in'])->exists()) {
+            return back()->with('error', 'Kamar tidak dapat dihapus karena masih memiliki reservasi aktif.');
+        }
+
+        $roomNumber = $room->room_number;
         $room->delete();
+
         return redirect()->route('admin.rooms.index')
-            ->with('success', 'Unit kamar berhasil dihapus.');
+            ->with('success', 'Unit kamar ' . $roomNumber . ' berhasil dihapus.');
     }
 }
